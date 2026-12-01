@@ -1,0 +1,9 @@
+# Local dev venv for IDE import resolution / DAG parsing. Not used by Docker.
+# Keep the airflow version in sync with AIRFLOW_IMAGE_NAME in .env.example.
+#
+#   python3.12 -m venv .venv --prompt scheduler-v2
+#   .venv/bin/pip install -r requirements-dev.txt \
+#     -c https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt
+apache-airflow==3.3.2
+apache-airflow-providers-http
+-r requirements.txt

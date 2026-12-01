@@ -42,6 +42,19 @@ follow the steps above.
 > metadata DB, so regenerating it on an existing install makes stored
 > connections unreadable.
 
+## Local development
+
+For IDE import resolution (and parsing DAGs locally), create the venv once:
+
+```bash
+python3.12 -m venv .venv --prompt scheduler-v2
+.venv/bin/pip install -r requirements-dev.txt \
+  -c https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt
+```
+
+Keep the Airflow version in `requirements-dev.txt` and the constraints URL in
+sync with `AIRFLOW_IMAGE_NAME`.
+
 ## Adding DAGs
 
 1. Put the DAG file in `dags/` (subfolders are fine).
