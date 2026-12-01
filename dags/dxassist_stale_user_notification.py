@@ -6,8 +6,9 @@ from http import HTTPStatus
 from airflow.providers.http.hooks.http import HttpHook
 from airflow.providers.http.sensors.http import HttpSensor
 from airflow.providers.standard.operators.python import PythonOperator
-from airflow.sdk import DAG, TaskGroup, Variable
+from airflow.sdk import DAG, Variable
 from airflow.sdk.exceptions import AirflowException, AirflowFailException
+from airflow.timetables.trigger import CronTriggerTimetable
 
 log = logging.getLogger("dxassist_stale_user_notification")
 
@@ -15,13 +16,17 @@ notifyEndpoint = '/v1/internal/stale-users/notify'
 runEndpoint = '/v1/internal/stale-users/runs/{run_id}'
 
 # Variables (Admin -> Variables)
-# {"<region>": {"conn_id": "dxassist", "in_country_codes": ["IN"], "not_in_country_codes": []}}
+# One DAG is built per region, each on its own schedule:
+# {"<region>": {"conn_id": "dxassist", "in_country_codes": ["IN"], "not_in_country_codes": [],
+#               "schedule": "0 17 * * *", "timezone": "Asia/Kolkata"}}
+# A region without "schedule" only runs when triggered manually.
 regionsVariable = 'stale_user_regions'
 # Basic auth comes from the connection's login/password (HttpHook/HttpSensor apply it)
 dryRunVariable = 'stale_user_dry_run'               # "true" / "false"
 maxFailedRatioVariable = 'stale_user_max_failed_ratio'  # float, e.g. 0.2
 
 defaultConnId = 'dxassist'
+defaultTimezone = 'Asia/Kolkata'
 defaultMaxFailedRatio = 0.2
 finalStatuses = ('COMPLETED', 'FAILED')
 
@@ -134,27 +139,26 @@ def verify_run(conn_id, run_id, **context):
         )
 
 
-dag = DAG(
-    'dxassist_stale_user_notification',
-    default_args=defaultArgs,
-    description='Mira (O10R) stale-user win-back push notifications via dxassist',
-    schedule='* * * * *',  # every minute
-    catchup=False,
-    max_active_runs=1,
-)
-
-# Read at parse time: task groups are built from this mapping
+# Read at parse time: one DAG is built per region
 regions = Variable.get(regionsVariable, default={}, deserialize_json=True)
 
 for region, regionConfig in regions.items():
     connId = regionConfig.get('conn_id', defaultConnId)
     inCountryCodes = regionConfig.get('in_country_codes', regionConfig.get('country_codes', []))
     notInCountryCodes = regionConfig.get('not_in_country_codes', [])
+    cron = regionConfig.get('schedule')
+    timezone = regionConfig.get('timezone', defaultTimezone)
+    dagId = f'dxassist_stale_user_notification_{region}'
 
-    # Groups have no dependencies on each other, so one region failing does not block the rest
-    with TaskGroup(group_id=region, dag=dag) as regionGroup:
-        triggerTaskId = f'{region}.trigger'
-
+    with DAG(
+        dagId,
+        default_args=defaultArgs,
+        description=f'Mira (O10R) stale-user win-back push notifications via dxassist ({region})',
+        schedule=CronTriggerTimetable(cron, timezone=timezone) if cron else None,
+        catchup=False,
+        max_active_runs=1,
+        tags=['dxassist', 'stale-user'],
+    ) as dag:
         trigger = PythonOperator(
             task_id='trigger',
             python_callable=trigger_run,
@@ -165,13 +169,12 @@ for region, regionConfig in regions.items():
             },
             retries=3,
             retry_delay=timedelta(minutes=2),
-            dag=dag,
         )
 
         wait = HttpSensor(
             task_id='wait',
             http_conn_id=connId,
-            endpoint=runEndpoint.format(run_id=f"{{{{ ti.xcom_pull(task_ids='{triggerTaskId}') }}}}"),
+            endpoint=runEndpoint.format(run_id="{{ ti.xcom_pull(task_ids='trigger') }}"),
             method='GET',
             response_check=run_finished,
             mode='reschedule',
@@ -179,7 +182,6 @@ for region, regionConfig in regions.items():
             timeout=3 * 60 * 60,
             retries=3,
             retry_delay=timedelta(minutes=2),
-            dag=dag,
         )
 
         verify = PythonOperator(
@@ -187,12 +189,13 @@ for region, regionConfig in regions.items():
             python_callable=verify_run,
             op_kwargs={
                 'conn_id': connId,
-                'run_id': f"{{{{ ti.xcom_pull(task_ids='{triggerTaskId}') }}}}",
+                'run_id': "{{ ti.xcom_pull(task_ids='trigger') }}",
             },
             retries=2,
             retry_delay=timedelta(minutes=2),
-            dag=dag,
         )
 
         # task dependencies
         trigger >> wait >> verify
+
+    globals()[dagId] = dag
