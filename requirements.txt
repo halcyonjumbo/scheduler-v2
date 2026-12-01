@@ -1,0 +1,3 @@
+# Extra Python packages for DAGs (baked into the image on `docker compose build`).
+# Pin versions, e.g.:
+# apache-airflow-providers-mysql==6.3.4

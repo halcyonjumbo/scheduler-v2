@@ -1,0 +1,17 @@
+# host-specific secrets / config
+.env
+config/*
+!config/.gitkeep
+
+# runtime
+logs/
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# editors
+.idea/
+.vscode/
